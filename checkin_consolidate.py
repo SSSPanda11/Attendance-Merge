@@ -42,7 +42,7 @@ OUTPUT_DIRECTORY = Path(r"E:\GP\Report\Attendance Merge\Report")
 DEFAULT_OUTPUT_DIR = Path(os.environ.get("ATTENDANCE_OUTPUT_DIR", OUTPUT_DIRECTORY))
 OUTPUT_NAME = "ME_Checkin_Summary.xlsx"
 LATE_AFTER = dt.time(9, 0, 0)          # Check-ins after 9:00 AM are late
-NOT_CHECKED_TEXT = "Not Checked In"
+NOT_CHECKED_TEXT = "Absent (Not Checked In)"
 USER_CHANGED_COL = "User Changed Count"
 DETAIL_COLS = [                        # Details shown beside the ME code
     "Circle", "Region", "Cluster Name", "Territory",
@@ -55,7 +55,7 @@ TIME_COL = "Checkin Time"
 # Only the matching bucket is marked Yes; all other buckets are marked No.
 # (header, inclusive minimum, exclusive maximum; None means no upper limit)
 VD_BUCKETS = [
-    ("VD<3",     2, 3),      # 2 days
+    ("AB<3",     1, 3),      # 1-2 days
     ("VD<=3-5",  3, 5),      # 3-4 days
     ("VD<=5-7",  5, 7),      # 5-6 days
     ("VD<=7-10", 7, 10),     # 7-9 days
@@ -198,7 +198,7 @@ def load_existing_history(output_dir: Path) -> pd.DataFrame:
 def parse_time(value):
     """Convert text or Excel time values to datetime.time.
 
-    'Not Checked In', blank, and invalid values -> None.
+    'Absent (Not Checked In)', blank, and invalid values -> None.
     """
     if value is None or pd.isna(value):
         return None
@@ -298,9 +298,10 @@ def build_workbook(all_df: pd.DataFrame, out_path: Path):
     first_date_col = len(headers) + 1
     for d in dates:
         headers.append(d)  # date object, formatted below
-    summary_heads = ["Days Checked In", "Days Late (after 9 AM)", "Days Not Checked In"]
+    summary_heads = ["Days Checked In", "Days Late (after 9 AM)",
+                     "Absent Days (Not Checked In)"]
     headers += summary_heads
-    headers += ["Vacant Days (total)"]
+    headers += ["Vacant Days (4+)"]
     headers += [b[0] for b in VD_BUCKETS]
 
     for ci, h in enumerate(headers, start=1):
@@ -316,7 +317,7 @@ def build_workbook(all_df: pd.DataFrame, out_path: Path):
 
     last_date_col = first_date_col + len(dates) - 1
     s1, s2, s3 = (last_date_col + 1, last_date_col + 2, last_date_col + 3)
-    s4 = s3 + 1                       # Vacant Days (total)
+    s4 = s3 + 1                       # Vacant Days (4+)
     s_last = s4 + len(VD_BUCKETS)     # last VD bucket column
 
     # ---- rows
@@ -328,6 +329,8 @@ def build_workbook(all_df: pd.DataFrame, out_path: Path):
                 count = pd.to_numeric(value, errors="coerce")
                 value = None if pd.isna(count) else int(count)
             ws.cell(row=ri, column=j, value=value)
+
+        absence_streak = 0
         for k, d in enumerate(dates):
             col = first_date_col + k
             cell = ws.cell(row=ri, column=col)
@@ -339,10 +342,16 @@ def build_workbook(all_df: pd.DataFrame, out_path: Path):
                 if t is None:
                     cell.value = NOT_CHECKED_TEXT
                     if not is_friday(d):
+                        absence_streak += 1
                         cell.fill = absent_fill
                 else:
-                    cell.value = t
-                    cell.number_format = "hh:mm:ss AM/PM"
+                    if not is_friday(d) and absence_streak >= 4:
+                        cell.value = f"New User Assigned - {t.strftime('%I:%M:%S %p')}"
+                    else:
+                        cell.value = t
+                        cell.number_format = "hh:mm:ss AM/PM"
+                    if not is_friday(d):
+                        absence_streak = 0
                     if t > LATE_AFTER:
                         cell.fill = late_fill
             cell.alignment = center
@@ -362,11 +371,12 @@ def build_workbook(all_df: pd.DataFrame, out_path: Path):
         ws.cell(row=ri, column=s1, value=len(me_times))
         ws.cell(row=ri, column=s2,
                 value=sum(1 for t in me_times if t > LATE_AFTER))
-        ws.cell(row=ri, column=s3, value=not_checked)
-        ws.cell(row=ri, column=s4, value=not_checked)
-
-        # ---- Vacant-day buckets (only one bucket can be Yes)
         runs = vacant_streaks(me, dates, lookup)
+        ws.cell(row=ri, column=s3, value=not_checked)
+        ws.cell(row=ri, column=s4,
+                value=sum(run for run in runs if run >= 4))
+
+        # ---- Absent/vacant-day buckets (only one bucket can be Yes)
         longest = max(runs) if runs else 0
         for bi, (_, lo, hi) in enumerate(VD_BUCKETS):
             in_slab = longest >= lo and (hi is None or longest < hi)
@@ -401,11 +411,11 @@ def build_workbook(all_df: pd.DataFrame, out_path: Path):
     ws.cell(row=lg + 1, column=2, value="Check-in after 9:00 AM").font = base_font
     b = ws.cell(row=lg + 2, column=1, value="Absent")
     b.fill = absent_fill
-    ws.cell(row=lg + 2, column=2, value="Not Checked In").font = base_font
+    ws.cell(row=lg + 2, column=2, value="Absent (Not Checked In)").font = base_font
     ws.cell(row=lg + 3, column=2,
             value="Blank cell = no report row was available for this ME on that date").font = base_font
     ws.cell(row=lg + 4, column=2,
-            value="VD columns show the longest consecutive absence streak. Only one bucket is Yes; dates without reports are skipped.").font = base_font
+            value="AB/VD columns show the longest consecutive absence streak. Only one bucket is Yes; Fridays and dates without reports are skipped.").font = base_font
     ws.cell(row=lg + 5, column=2,
             value="Fridays are excluded from absence counts and streaks.").font = base_font
     for r in (lg + 1, lg + 2):
@@ -413,7 +423,8 @@ def build_workbook(all_df: pd.DataFrame, out_path: Path):
 
     # ---- Daily summary sheet
     ds = wb.create_sheet("Daily Summary")
-    heads = ["Date", "Total ME in Report", "Checked In", "Late (after 9 AM)", "Not Checked In"]
+    heads = ["Date", "Total ME in Report", "Checked In", "Late (after 9 AM)",
+             "Absent (Not Checked In)"]
     for ci, h in enumerate(heads, start=1):
         c = ds.cell(row=1, column=ci, value=h)
         c.font, c.fill, c.border = hdr_font, hdr_fill, border

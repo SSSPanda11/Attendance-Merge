@@ -28,7 +28,7 @@ Each report must contain these columns:
 | Column | Purpose |
 |---|---|
 | `ME Code` | Unique ME identifier |
-| `Checkin Time` | Check-in time or `Not Checked In` |
+| `Checkin Time` | Check-in time or `Absent (Not Checked In)` |
 | `To Date` | Date represented by the report |
 
 Optional detail columns are included when present:
@@ -113,9 +113,9 @@ Summary columns include:
 
 - Days Checked In
 - Days Late (after 9 AM)
-- Days Not Checked In
-- Vacant Days (total)
-- `VD<3`
+- Absent Days (Not Checked In)
+- Vacant Days (4+)
+- `AB<3`
 - `VD<=3-5`
 - `VD<=5-7`
 - `VD<=7-10`
@@ -124,12 +124,23 @@ Summary columns include:
 Cell values indicate:
 
 - A check-in time for the ME on that date
-- `Not Checked In` when no valid check-in time was reported
+- `Absent (Not Checked In)` when no valid check-in time was reported
 - A blank cell when no report row existed for that ME and date
+- `New User Assigned - <check-in time>` after 4 or more consecutive absence days when the ME checks in again
 
 Check-ins after 9:00 AM are highlighted as late. `LATE_AFTER` can be changed near the top of the script.
 
-Fridays are excluded from not-checked-in totals and vacant-day streak calculations. Dates without a report row are also skipped when calculating a streak.
+Fridays are excluded from absence totals and vacant-day streak calculations. Dates without a report row are also skipped. A valid check-in resets the absence streak.
+
+Absence buckets are based on the longest consecutive absence streak:
+
+- `AB<3`: 1-2 absence days
+- `VD<=3-5`: 3-4 absence days
+- `VD<=5-7`: 5-6 absence days
+- `VD<=7-10`: 7-9 absence days
+- `VD>=10+`: 10 or more absence days
+
+If an ME has 4 or more consecutive absence days, those days contribute to `Vacant Days (4+)`. If the ME checks in on the next non-Friday report date, the streak resets and the check-in date is marked `New User Assigned` with the check-in time.
 
 ### Daily Summary
 
@@ -138,7 +149,7 @@ The second sheet contains a row for every date with:
 - Total ME in Report
 - Checked In
 - Late (after 9 AM)
-- Not Checked In
+- Absent (Not Checked In)
 
 ## Historical Data
 
