@@ -107,7 +107,7 @@ ME_Checkin_Summary_MTD_2026-11-25_to_2026-12-10.xlsx
 
 ### Check-in Summary
 
-The main sheet contains one row per ME and one column per report date.
+The main sheet contains one row per ME and one column per report date. ME codes are sorted alphabetically (A-Z), case-insensitively.
 
 Summary columns include:
 

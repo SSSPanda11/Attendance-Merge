@@ -272,11 +272,7 @@ def build_workbook(all_df: pd.DataFrame, out_path: Path):
     # (To Date, ME) -> time text
     lookup = {(r[KEY_COL], r["_to_date"]): r[TIME_COL] for _, r in all_df.iterrows()}
 
-    me_list = sorted(latest.index, key=lambda x: (
-        latest.loc[x, "Circle"] if "Circle" in latest else "",
-        latest.loc[x, "Region"] if "Region" in latest else "",
-        latest.loc[x, "Cluster Name"] if "Cluster Name" in latest else "",
-        x))
+    me_list = sorted(latest.index, key=lambda x: str(x).strip().casefold())
 
     wb = Workbook()
     ws = wb.active
