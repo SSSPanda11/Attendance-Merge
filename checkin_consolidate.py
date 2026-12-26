@@ -195,6 +195,29 @@ def load_existing_history(output_dir: Path) -> pd.DataFrame:
     return history
 
 
+def attendance_period(date_value):
+    """Return (start, end) for the 25th-to-24th attendance period."""
+    if not isinstance(date_value, dt.date):
+        date_value = pd.Timestamp(date_value).date()
+    if date_value.day >= 25:
+        start = date_value.replace(day=25)
+        if date_value.month == 12:
+            end = dt.date(date_value.year + 1, 1, 24)
+        else:
+            end = dt.date(date_value.year, date_value.month + 1, 24)
+    else:
+        if date_value.month == 1:
+            start = dt.date(date_value.year - 1, 12, 25)
+        else:
+            start = dt.date(date_value.year, date_value.month - 1, 25)
+        end = date_value.replace(day=24)
+    return start, end
+
+
+def period_key(date_value):
+    return attendance_period(date_value)[0]
+
+
 def parse_time(value):
     """Convert text or Excel time values to datetime.time.
 
@@ -484,25 +507,43 @@ def main():
     requested_out_path.parent.mkdir(parents=True, exist_ok=True)
     all_df = load_folder(folder, requested_out_path)
     history_df = load_existing_history(output_dir)
-    if not history_df.empty:
-        print(f"  [MERGE] Preserving previous dates from existing MTD workbooks")
-        all_df = pd.concat([history_df, all_df], ignore_index=True)
-        all_df = all_df.drop_duplicates(
-            subset=[KEY_COL, "_to_date"],
-            keep="last",
-        )
-    dates = sorted(all_df["_to_date"].unique())
-    if not dates:
+    input_df = all_df
+    input_period_keys = sorted({
+        period_key(date_value) for date_value in input_df["_to_date"].dropna()
+    })
+    if not input_period_keys:
         sys.exit("No valid dates were found in the reports.")
-    start_date, end_date = dates[0], dates[-1]
-    out_path = requested_out_path.with_name(
-        f"{requested_out_path.stem}_MTD_"
-        f"{start_date:%Y-%m-%d}_to_{end_date:%Y-%m-%d}"
-        f"{requested_out_path.suffix}"
-    )
-    n_me, n_days = build_workbook(all_df, out_path)
-    print(f"\nComplete: {n_me} MEs across {n_days} dates")
-    print(f"Saved workbook: {out_path}")
+
+    for start_date in input_period_keys:
+        end_date = attendance_period(start_date)[1]
+        period_df = input_df[
+            input_df["_to_date"].map(period_key).eq(start_date)
+        ].copy()
+
+        if not history_df.empty:
+            history_period_df = history_df[
+                history_df["_to_date"].map(period_key).eq(start_date)
+            ].copy()
+            if not history_period_df.empty:
+                print(f"  [MERGE] Preserving previous dates for "
+                      f"{start_date:%Y-%m-%d}_to_{end_date:%Y-%m-%d}")
+                period_df = pd.concat(
+                    [history_period_df, period_df],
+                    ignore_index=True,
+                )
+                period_df = period_df.drop_duplicates(
+                    subset=[KEY_COL, "_to_date"],
+                    keep="last",
+                )
+
+        out_path = requested_out_path.with_name(
+            f"{requested_out_path.stem}_MTD_"
+            f"{start_date:%Y-%m-%d}_to_{end_date:%Y-%m-%d}"
+            f"{requested_out_path.suffix}"
+        )
+        n_me, n_days = build_workbook(period_df, out_path)
+        print(f"\nComplete: {n_me} MEs across {n_days} dates")
+        print(f"Saved workbook: {out_path}")
 
 
 if __name__ == "__main__":
