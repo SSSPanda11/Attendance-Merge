@@ -42,6 +42,8 @@ Optional detail columns are included when present:
 - `Agency`
 - `User Changed Count`
 
+`User Changed Count` is filled from the `ME` sheet in the date-wise MTD user-change reports. The script selects the latest report whose last date column is in the same attendance period and is not later than the latest attendance date. ME codes missing from that selected report receive `0`. If no matching report is available, the script prints a warning and leaves existing counts unchanged.
+
 ## Usage
 
 Run from the script folder to use that folder as the input folder:
@@ -61,6 +63,14 @@ Specify both an input folder and an output folder:
 ```powershell
 py checkin_consolidate.py "E:\GP\Report\Attendance Merge\Reports" -o "E:\GP\Report\Attendance Merge\Report"
 ```
+
+Specify a different folder for the date-wise user-change reports:
+
+```powershell
+py checkin_consolidate.py "E:\GP\Report\Attendance Merge\Reports" -o "E:\GP\Report\Attendance Merge\Report" --user-change-folder "E:\GP\Report\User Change Report\Report"
+```
+
+The user-change folder defaults to `E:\GP\Report\User Change Report\Report`.
 
 Short option form:
 

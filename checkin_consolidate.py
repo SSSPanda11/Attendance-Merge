@@ -28,6 +28,7 @@ import datetime as dt
 import os
 import sys
 from pathlib import Path
+from typing import Dict, Optional
 
 import pandas as pd
 from openpyxl import Workbook
@@ -40,10 +41,12 @@ from openpyxl.utils import get_column_letter
 # Set your output folder path here.
 OUTPUT_DIRECTORY = Path(r"E:\GP\Report\Attendance Merge\Report")
 DEFAULT_OUTPUT_DIR = Path(os.environ.get("ATTENDANCE_OUTPUT_DIR", OUTPUT_DIRECTORY))
+DEFAULT_USER_CHANGE_DIR = Path(__file__).resolve().parents[2] / "User Change Report" / "Report"
 OUTPUT_NAME = "ME_Checkin_Summary.xlsx"
 LATE_AFTER = dt.time(9, 0, 0)          # Check-ins after 9:00 AM are late
 NOT_CHECKED_TEXT = "Absent (Not Checked In)"
 USER_CHANGED_COL = "User Changed Count"
+USER_CHANGE_COUNT_SOURCE_COL = "Number Of Users Changed"
 DETAIL_COLS = [                        # Details shown beside the ME code
     "Circle", "Region", "Cluster Name", "Territory",
     "House", "DH Code", "Agency", USER_CHANGED_COL,
@@ -216,6 +219,85 @@ def attendance_period(date_value):
 
 def period_key(date_value):
     return attendance_period(date_value)[0]
+
+
+def load_user_changed_counts(
+    folder: Path,
+    start_date: dt.date,
+    as_of_date: dt.date,
+) -> Optional[Dict[str, int]]:
+    """Load counts from the latest matching MTD user-change report."""
+    if not folder.is_dir():
+        print(f"  [WARN] User-change report folder not found: {folder}")
+        return None
+
+    candidates = []
+    for path in folder.iterdir():
+        if (
+            not path.is_file()
+            or path.suffix.lower() not in (".xlsx", ".xlsm", ".xls")
+            or path.name.startswith("~$")
+        ):
+            continue
+        try:
+            df = pd.read_excel(path, sheet_name="ME", dtype=str)
+        except Exception as e:  # noqa: BLE001
+            print(f"  [SKIP] User-change report {path.name}: {e}")
+            continue
+
+        df.columns = [" ".join(str(c).split()) for c in df.columns]
+        required = [KEY_COL, USER_CHANGE_COUNT_SOURCE_COL]
+        missing = [col for col in required if col not in df.columns]
+        if missing:
+            print(f"  [SKIP] User-change report {path.name}: column missing: {missing}")
+            continue
+
+        report_dates = []
+        for col in df.columns:
+            parsed = pd.to_datetime(col, errors="coerce")
+            if pd.isna(parsed):
+                continue
+            report_date = parsed.date()
+            if period_key(report_date) == start_date:
+                report_dates.append(report_date)
+        if report_dates and max(report_dates) <= as_of_date:
+            candidates.append((max(report_dates), path.stat().st_mtime, path, df))
+
+    if not candidates:
+        print(
+            f"  [WARN] No user-change report found for "
+            f"{start_date:%Y-%m-%d} through {as_of_date:%Y-%m-%d}; "
+            "existing counts are unchanged."
+        )
+        return None
+
+    report_date, _, path, df = max(candidates, key=lambda item: (item[0], item[1]))
+    counts = {}
+    for _, record in df.iterrows():
+        me = "" if pd.isna(record[KEY_COL]) else str(record[KEY_COL]).strip()
+        if not me:
+            continue
+        raw_count = record[USER_CHANGE_COUNT_SOURCE_COL]
+        count = pd.to_numeric(raw_count, errors="coerce")
+        if pd.isna(count):
+            if pd.isna(raw_count) or str(raw_count).strip() == "":
+                count = 0
+            else:
+                raise ValueError(
+                    f"Invalid {USER_CHANGE_COUNT_SOURCE_COL} for {me} "
+                    f"in {path.name}: {raw_count!r}"
+                )
+        if count < 0 or int(count) != count:
+            raise ValueError(
+                f"Invalid {USER_CHANGE_COUNT_SOURCE_COL} for {me} "
+                f"in {path.name}: {raw_count!r}"
+            )
+        if me in counts:
+            raise ValueError(f"Duplicate ME Code {me!r} in {path.name}")
+        counts[me] = int(count)
+
+    print(f"  [USER CHANGE] Using {path.name} through {report_date:%Y-%m-%d}")
+    return counts
 
 
 def parse_time(value):
@@ -492,6 +574,10 @@ def main():
         "-o", "--output", type=Path, default=DEFAULT_OUTPUT_DIR,
         help=f"Output parent folder (default: {DEFAULT_OUTPUT_DIR})",
     )
+    ap.add_argument(
+        "--user-change-folder", type=Path, default=DEFAULT_USER_CHANGE_DIR,
+        help=f"Folder containing MTD user-change reports (default: {DEFAULT_USER_CHANGE_DIR})",
+    )
     args = ap.parse_args()
 
     if args.folder:
@@ -535,6 +621,18 @@ def main():
                     subset=[KEY_COL, "_to_date"],
                     keep="last",
                 )
+
+        as_of_date = max(period_df["_to_date"].dropna())
+        user_counts = load_user_changed_counts(
+            args.user_change_folder.expanduser().resolve(),
+            start_date,
+            as_of_date,
+        )
+        if user_counts is not None:
+            period_df[USER_CHANGED_COL] = (
+                period_df[KEY_COL].astype(str).str.strip().map(user_counts)
+                .fillna(0).astype(int)
+            )
 
         out_path = requested_out_path.with_name(
             f"{requested_out_path.stem}_MTD_"
